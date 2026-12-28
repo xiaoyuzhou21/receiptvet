@@ -1,5 +1,13 @@
 # receiptvet
 
+> 🧭 **One entry point**: this tool is now collected under
+> [vetkit](https://github.com/xiaoyuzhou21/vetkit) (one binary + one MCP server +
+> one routing Skill, with the full tool index and install guide).
+> This repo stays and remains usable; maintenance is now a slower weekly pass —
+> bug fixes and real-world reports still welcome. Main line:
+> [pipefit](https://github.com/xiaoyuzhou21/pipefit) · Featured:
+> [unpackvet](https://github.com/xiaoyuzhou21/unpackvet).
+
 **Deterministic receipts for tools and agents: status derived from accounts, mandatory `uncovered`, machine-readable claims — and provenance decides whether tool arguments may execute.**
 
 [中文说明](README.zh-CN.md) · [receipt/1 spec](docs/receipt-1.md) · [taint/1 authorization](docs/taint-1.md) · [Benchmark](BENCH.md) · [Changelog](CHANGELOG.md)
