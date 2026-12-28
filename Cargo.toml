@@ -1,0 +1,31 @@
+[package]
+name = "receiptvet"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Deterministic receipt/1 ledger for tools and agents: status derived from accounts, mandatory uncovered, machine-readable claims, content-addressed cache. Zero dependencies."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/xiaoyuzhou21/receiptvet"
+homepage = "https://github.com/xiaoyuzhou21/receiptvet"
+keywords = ["cli", "agent", "receipt", "audit", "cache"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "receiptvet"
+path = "src/main.rs"
+
+[lib]
+name = "receiptvet"
+path = "src/lib.rs"
+
+# Zero dependencies on purpose: JSON (duplicate-key aware), SHA-256, MCP,
+# CLI and the HTML viewer are hand-written on std only, so the receipt
+# verifier itself has no supply chain to trust.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,127 @@
+# receiptvet
+
+**Deterministic receipts for tools and agents: status derived from accounts, mandatory `uncovered`, machine-readable claims.**
+
+[中文说明](README.zh-CN.md) · [receipt/1 spec](docs/receipt-1.md) · [Benchmark](BENCH.md) · [Changelog](CHANGELOG.md)
+
+Every tool that says "done / passed / no problems" should emit a receipt:
+what was examined, what was *not* examined, what was dropped, and what may
+legitimately be claimed. receiptvet is that ledger layer — a single
+zero-dependency Rust binary (plus library) with no account, no keys, no
+network, and no supply chain to trust (`#![forbid(unsafe_code)]`, JSON and
+SHA-256 hand-written on std).
+
+## The three rules
+
+1. **Status is derived, never declared.** `complete` /
+   `complete_with_warnings` / `partial` / `triaged_only` / `failed` is
+   computed from coverage, findings, losses and reconciliation by one
+   rule table shared by sealing and verification. A draft that declares
+   `complete` over a partial ledger is refused.
+2. **`uncovered[]` is mandatory.** "Not checked" and "checked, clean" are
+   different conclusions and must be distinguishable in data. Empty
+   `uncovered` is only self-consistent at full coverage.
+3. **Claims are machine-readable.** `claims.allowed` / `claims.forbidden`
+   bound what a report, CI gate or agent may say. Universal claims
+   ("all clean", "fully processed") over a non-complete ledger fail
+   verification.
+
+## Quick start
+
+```bash
+# One sentence for your AI: install receiptvet from https://github.com/xiaoyuzhou21/receiptvet
+# (download the release archive for your platform, verify SHA256SUMS.txt, put the binary on PATH)
+
+receiptvet demo --out receiptvet-demo     # sample workload, cold+hot, verify
+receiptvet verify receiptvet-demo/receipt.json
+receiptvet view receiptvet-demo/receipt.json --out receipt.html
+```
+
+Seal your own tool's ledger (any language — it's just JSON):
+
+```bash
+receiptvet seal examples/draft-receipt.json --out receipt.json
+receiptvet verify receipt.json --check-files ./outputs
+```
+
+Run deterministic tool calls with a content-addressed cache and
+hash-chained per-call receipts:
+
+```bash
+printf '%s\n' \
+  '{"id":"a","tool":"analyze_file","args":{"path":"data.txt"}}' \
+  '{"id":"b","tool":"sum","args":{"numbers":[1,2,3]},"depends_on":"a"}' \
+  | receiptvet run --receipt receipt.json
+```
+
+A cache hit skips execution, never the ledger: the call is still recorded
+and chained. Identity is file *content* (SHA-256), not path or mtime, so
+changed content can never hit a stale result, and a corrupt cache entry
+self-heals as a miss instead of returning a wrong answer.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `seal <draft.json\|-> [--out FILE]` | Validate a ledger, derive status, fill claims, stamp digest |
+| `verify <receipt.json> [--check-files DIR] [--prev FILE]` | Re-derive status, recompute digest, check reconciliation/claims, optionally re-hash files and check the receipt chain |
+| `run [--input FILE] [--cache-dir DIR] [--no-cache] [--receipt FILE]` | Streaming JSONL tool calls → events + sealed receipt/1 |
+| `demo [--out DIR] [--force]` | Deterministic sample, cold+hot run, self-verification, HTML viewer |
+| `view <receipt.json> [--out FILE.html]` | Standalone offline HTML receipt viewer |
+| `tools` | List built-in deterministic tools |
+| `cache stats\|prune` | Inspect / evict the content-addressed cache |
+| `schema` | Print the receipt/1 structure |
+| `mcp` | MCP server over stdio (`receipt_seal`, `receipt_verify`, `receipt_run`, `receipt_tools`) |
+
+Interface is Chinese by default; `--lang en` switches to English and the
+locale (`LC_ALL`/`LANG`) is honored in between. `--json` everywhere a
+human summary is printed.
+
+Exit codes: `0` complete · `1` read the receipt first
+(warnings/partial/triaged) · `2` usage/IO · `3` failed ·
+`4` verification or ledger invalid. Exit code and status always agree.
+
+## Measured, with the caveats attached
+
+8 files × ~512 KiB `analyze_file` workload, paired interleaved
+no-cache vs hot-cache rounds, median of per-round ratios:
+**4.67×–5.08×** across two sessions on a shared VM under contention
+(per-round 4.14×–7.47×). Output hashes and the receipt chain head are
+identical across cold/hot/no-cache — that is a hard gate in `bench.sh`,
+not a hope. Method and honest reading: [BENCH.md](BENCH.md).
+
+## What a receipt proves — and what it does not
+
+A receipt proves **consistency and provenance**: these inputs (by hash),
+this tool version, this coverage, these losses, this derived status.
+It does **not** prove truth: a producer can fabricate a self-consistent
+ledger, coverage is self-declared, and semantic correctness is out of
+scope — which is why `semantic_unverified` is a first-class
+`uncovered` reason and agent runs register it by default. The defense is
+deterministic re-runs + independent verification + a public, versioned
+check registry. Signing/anchoring layers exist elsewhere; receiptvet
+deliberately stays local, keyless and account-free, and focuses on the
+coverage/claims ledger those layers don't model.
+
+## Why no GUI app?
+
+A receipt is a document to read, not an app to operate, and the primary
+consumers are CI gates and agents. A Tauri/Electron shell would add a
+webview supply chain to a tool whose whole point is having none. Instead:
+one-file install scripts, five-platform release archives with
+`SHA256SUMS.txt`, and `view` generating a standalone offline HTML page
+for humans.
+
+## Install
+
+```bash
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/xiaoyuzhou21/receiptvet/main/install.sh | sh
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/xiaoyuzhou21/receiptvet/main/install.ps1 | iex
+# From source
+cargo build --release
+```
+
+Not published to crates.io; the GitHub release archives are the
+distribution. MIT licensed.

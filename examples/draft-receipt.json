@@ -1,0 +1,35 @@
+{
+  "schema_version": "receipt/1",
+  "producer": { "name": "my-checker", "version": "1.2.3", "check_registry_version": "2026-12-28" },
+  "operation": "check",
+  "inputs": [
+    { "role": "primary", "name": "input.txt", "bytes": 3,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" }
+  ],
+  "options": { "strict": true },
+  "coverage": {
+    "scope": { "unit": "entries", "examined": 1204, "total": 1291 },
+    "checks_run": [ { "id": "CHK-FORMAT", "result": "pass", "count": 1204 } ],
+    "checks_skipped": [ { "id": "CHK-EXTERNAL-LINKS", "reason": "disabled_by_option" } ]
+  },
+  "uncovered": [
+    { "area": "encrypted_entries", "reason": "input_inaccessible", "risk": "high",
+      "next_step": "provide the password or accept the risk explicitly" },
+    { "area": "output_factuality", "reason": "semantic_unverified", "risk": "warn",
+      "next_step": "human review before publishing" }
+  ],
+  "findings": [],
+  "losses": [
+    { "kind": "excluded", "detail": "encrypted entries excluded", "count": 87,
+      "recoverable_by": "provide the password" }
+  ],
+  "outputs": [
+    { "name": "out.jsonl", "bytes": 3,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "count": 1204 }
+  ],
+  "reconciliation": [
+    { "equation": "in = out + excluded + errored",
+      "in": 1291, "out": 1204, "excluded": 87, "errored": 0 }
+  ]
+}

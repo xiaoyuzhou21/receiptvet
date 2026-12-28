@@ -1,0 +1,165 @@
+name: Release
+
+# Pushing a v* tag builds five platform archives, checksums them with
+# SHA256, and publishes a GitHub Release. The tag must match Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bin: receiptvet
+          - label: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bin: receiptvet
+          - label: macos-arm64
+            os: macos-26
+            target: aarch64-apple-darwin
+            bin: receiptvet
+          - label: macos-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            bin: receiptvet
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: receiptvet.exe
+    env:
+      TAG: ${{ github.ref_name }}
+      LABEL: ${{ matrix.label }}
+      TARGET: ${{ matrix.target }}
+      BIN: ${{ matrix.bin }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tag matches Cargo.toml version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')"
+          echo "tag=$TAG cargo_version=$version"
+          test "$TAG" = "v$version"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Test
+        shell: bash
+        run: cargo test --locked --target "$TARGET"
+      - name: Build release
+        shell: bash
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/$BIN"
+          test "$("$bin" --version)" = "receiptvet ${TAG#v}"
+          "$bin" demo --out smoke-demo --json
+          set +e
+          "$bin" verify smoke-demo/receipt.json --json
+          code=$?
+          set -e
+          test "$code" -eq 1
+          "$bin" --lang en --help | grep -q USAGE
+          "$bin" --help | grep -q "用法"
+      - name: Stage package
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="receiptvet-$TAG-$LABEL"
+          mkdir -p dist "$stage"
+          cp "target/$TARGET/release/$BIN" "$stage/"
+          cp LICENSE README.md README.zh-CN.md CHANGELOG.md llms.txt "$stage/"
+          ls -la "$stage"
+      - name: Archive (tar.gz)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -czf "dist/receiptvet-$TAG-$LABEL.tar.gz" "receiptvet-$TAG-$LABEL"
+          tar -tzf "dist/receiptvet-$TAG-$LABEL.tar.gz"
+      - name: Archive (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Compress-Archive -Path "receiptvet-$env:TAG-$env:LABEL" -DestinationPath "dist/receiptvet-$env:TAG-$env:LABEL.zip" -Force
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: publish release assets
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Assemble, checksum, upload and verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          archives=(
+            "receiptvet-$TAG-linux-x86_64.tar.gz"
+            "receiptvet-$TAG-linux-arm64.tar.gz"
+            "receiptvet-$TAG-macos-arm64.tar.gz"
+            "receiptvet-$TAG-macos-x86_64.tar.gz"
+            "receiptvet-$TAG-windows-x86_64.zip"
+          )
+          for archive in "${archives[@]}"; do
+            test -s "dist/$archive"
+          done
+          (cd dist && sha256sum "${archives[@]}" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          cat > release-notes.md <<'NOTES'
+          ## receiptvet — 确定性回执层 / deterministic receipt layer
+
+          状态由账目推导、未覆盖必填、结论可机读。零依赖 Rust，中文界面默认（`--lang en`），MCP over stdio。
+          Status derived from accounts, mandatory `uncovered[]`, machine-readable claims. Zero dependencies, Chinese by default (`--lang en`), MCP over stdio.
+
+          ### 安装 / Install
+          一句话让你的 AI 安装：从 https://github.com/xiaoyuzhou21/receiptvet 安装 receiptvet（下载对应平台压缩包，核对 SHA256SUMS.txt，放进 PATH）。
+          Tell your AI: install receiptvet from https://github.com/xiaoyuzhou21/receiptvet (download your platform archive, verify SHA256SUMS.txt, put it on PATH).
+
+          Linux/macOS: `curl -fsSL https://raw.githubusercontent.com/xiaoyuzhou21/receiptvet/main/install.sh | sh`
+          Windows: `irm https://raw.githubusercontent.com/xiaoyuzhou21/receiptvet/main/install.ps1 | iex`
+
+          下载后请对照 SHA256SUMS.txt 校验。Verify downloads against SHA256SUMS.txt.
+          详见 README.md / README.zh-CN.md 与 CHANGELOG.md。
+          NOTES
+          gh release create "$TAG" \
+            dist/receiptvet-"$TAG"-linux-x86_64.tar.gz \
+            dist/receiptvet-"$TAG"-linux-arm64.tar.gz \
+            dist/receiptvet-"$TAG"-macos-arm64.tar.gz \
+            dist/receiptvet-"$TAG"-macos-x86_64.tar.gz \
+            dist/receiptvet-"$TAG"-windows-x86_64.zip \
+            dist/SHA256SUMS.txt \
+            --title "receiptvet $TAG" \
+            --notes-file release-notes.md
+          gh release view "$TAG"

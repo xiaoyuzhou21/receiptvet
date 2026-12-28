@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      - name: Demo smoke test
+        shell: bash
+        run: |
+          cargo run --release -- demo --out receiptvet-demo --json
+          set +e
+          cargo run --release -- verify receiptvet-demo/receipt.json --json
+          code=$?
+          set -e
+          # complete_with_warnings (semantic_unverified) exits 1 by design
+          test "$code" -eq 1
+          cargo run --release -- seal examples/draft-receipt.json --out sealed.json --json || test $? -eq 1
+          cargo run --release -- verify sealed.json --json || test $? -eq 1
