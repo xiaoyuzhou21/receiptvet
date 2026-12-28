@@ -148,3 +148,8 @@ cargo build --release
 ```
 
 Also `cargo install receiptvet` (crates.io). MIT licensed.
+
+## MCP Registry
+
+- MCP Registry name: `mcp-name: io.github.xiaoyuzhou21/receiptvet`
+- 作为 MCP 服务器运行 / Run as an MCP server (stdio): `receiptvet mcp`
