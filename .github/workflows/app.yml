@@ -1,0 +1,109 @@
+# receiptvet 桌面 App 四目标构建（Tauri v2）：macOS Apple Silicon / Intel、
+# Windows x64、Linux x64。手动触发，产物为 Actions artifacts；
+# 正式发布时下载 artifacts 组装成 app-vX.Y.Z Release（--latest=false，
+# 不抢 CLI 的 latest，一键安装脚本解析到的仍是 CLI 版）。
+# 未签名（没买证书）：macOS ad-hoc、Windows 无 Authenticode，
+# 打开方法见 app/README.md。
+
+name: app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+            exe: ""
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+            exe: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            exe: ".exe"
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            exe: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装 Linux 系统依赖（webkit/gtk）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev \
+            file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          workspaces: |
+            . -> target
+            app/src-tauri -> target
+
+      - name: 构建 CLI 并放成 sidecar
+        shell: bash
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
+          mkdir -p app/src-tauri/binaries
+          cp "target/${{ matrix.target }}/release/receiptvet${{ matrix.exe }}" \
+             "app/src-tauri/binaries/receiptvet-${{ matrix.target }}${{ matrix.exe }}"
+          ls -lh app/src-tauri/binaries/
+          "app/src-tauri/binaries/receiptvet-${{ matrix.target }}${{ matrix.exe }}" --version || true
+
+      - name: 装 Tauri CLI（前端没有构建步骤，这只是打包工具）
+        working-directory: app
+        run: npm ci
+
+      - name: 打包 App（未签名）
+        working-directory: app
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: receiptvet-app-${{ matrix.target }}
+          path: |
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.dmg
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.msi
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*-setup.exe
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.AppImage
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.deb
+          if-no-files-found: error
+          retention-days: 30

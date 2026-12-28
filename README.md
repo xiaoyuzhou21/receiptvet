@@ -127,14 +127,32 @@ check registry. Signing/anchoring layers exist elsewhere; receiptvet
 deliberately stays local, keyless and account-free, and focuses on the
 coverage/claims ledger those layers don't model.
 
-## Why no GUI app?
+## Desktop app (receipt viewer / verifier)
 
-A receipt is a document to read, not an app to operate, and the primary
-consumers are CI gates and agents. A Tauri/Electron shell would add a
-webview supply chain to a tool whose whole point is having none. Instead:
-one-file install scripts, five-platform release archives with
-`SHA256SUMS.txt`, and `view` generating a standalone offline HTML page
-for humans.
+No terminal needed: drop a `receipt.json` into the window and see the
+verdict — status, uncovered areas, allowed/forbidden claims — or
+generate a sample receipt in one click. Download from
+[Releases](https://github.com/xiaoyuzhou21/receiptvet/releases)
+(the `app-v*` release; verify against `SHA256SUMS.txt`):
+
+| OS | Download | Install |
+|---|---|---|
+| macOS (Apple Silicon) | `receiptvet_*_aarch64.dmg` | Open the dmg, drag into Applications |
+| macOS (Intel) | `receiptvet_*_x64.dmg` | Same |
+| Windows | `receiptvet_*_x64-setup.exe` (or `.msi`) | Double-click |
+| Linux (Debian/Ubuntu) | `receiptvet_*_amd64.deb` | `sudo apt install ./receiptvet_*.deb` |
+| Linux (other) | `receiptvet_*_amd64.AppImage` | `chmod +x`, then run (prefer deb if you can) |
+
+Unsigned (no certificate bought): on macOS right-click the app →
+Open the first time; on Windows use SmartScreen "More info → Run
+anyway". See [app/README.md](app/README.md).
+
+Honest note: receipts are still mainly consumed by CI gates and
+agents, and the CLI itself stays zero-dependency. The desktop app is
+an **optional** Tauri shell; all verification is done by the same
+receiptvet CLI bundled inside it. If you mind the webview supply
+chain, keep using the one-line install plus `view`'s standalone
+offline HTML page.
 
 ## Install
 

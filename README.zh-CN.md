@@ -110,12 +110,29 @@ printf '%s\n' '{"id":"a","tool":"hash_file","args":{"path":"data.txt"},"labels":
 receiptvet 刻意保持本地、无密钥、无账号，专注那些方案不建模的
 覆盖/结论账本。
 
-## 为什么不做 GUI App？
+## 桌面版 App（回执查看器 / 验证器）
 
-回执是拿来读的文档，不是拿来操作的 App，主要消费者是 CI 门禁和
-agent。套 Tauri/Electron 等于给一个以「无供应链」为卖点的工具引入
-webview 供应链。替代方案：一键安装脚本、五平台 Release 压缩包 +
-`SHA256SUMS.txt`，以及 `view` 生成的单文件离线 HTML 查看页。
+不用命令行也能读回执：桌面版把 `receipt.json` 拖进窗口即可验证，
+状态、未覆盖、能声称/禁止声称什么一屏看清；没有回执可一键生成
+样例。下载（到 [Releases](https://github.com/xiaoyuzhou21/receiptvet/releases)
+找 `app-v*` 版本，对照 `SHA256SUMS.txt` 校验）：
+
+| 系统 | 下载这个 | 怎么装 |
+|---|---|---|
+| macOS（Apple Silicon） | `receiptvet_*_aarch64.dmg` | 打开 dmg，拖进「应用程序」 |
+| macOS（Intel） | `receiptvet_*_x64.dmg` | 同上 |
+| Windows | `receiptvet_*_x64-setup.exe`（或 `.msi`） | 双击安装 |
+| Linux（Debian/Ubuntu） | `receiptvet_*_amd64.deb` | `sudo apt install ./receiptvet_*.deb` |
+| Linux（其他） | `receiptvet_*_amd64.AppImage` | `chmod +x` 后双击（能用 deb 就用 deb） |
+
+未签名（没买证书）：macOS 第一次打开右键 App → 打开；Windows
+SmartScreen 点「更多信息 → 仍要运行」。详见 [app/README.md](app/README.md)。
+
+诚实说明：回执的主要消费者仍是 CI 门禁和 agent，CLI 本体保持
+零依赖、无供应链；桌面版是**可选的** Tauri 壳，验证逻辑全部由
+打包在 App 里的同一份 receiptvet CLI 完成，壳本身不做判定。
+介意 webview 供应链的，继续用一键安装 + `view` 的单文件离线
+HTML 查看页即可。
 
 ## 安装
 

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>receiptvet · 回执查看验证</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="head">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h12v18l-2-1.4L14 21l-2-1.4L10 21l-2-1.4L6 21z"/><path d="M9 8h6M9 12h6"/><path d="M9.5 16.5l2 2 3.5-4"/>
+      </svg>
+    </div>
+    <div>
+      <h1>receiptvet</h1>
+      <p class="tagline">工具说「完成了」？把回执拖进来，看账目对不对得上。</p>
+    </div>
+  </header>
+
+  <section id="dropZone" class="drop" aria-label="把回执拖到这里验证">
+    <p class="drop-big">把 receipt.json 回执拖到这个窗口里</p>
+    <p class="drop-sub">状态由账目推导、没查什么必须写明、能声称什么有边界——验证器会逐项核对，篡改过的一眼看出来。</p>
+    <button id="pickBtn" type="button" class="pick">或者点这里选回执文件</button>
+    <p class="drop-note">只读验证，<strong>不会改你的回执</strong>；在本机运行，不上传。</p>
+  </section>
+
+  <section class="panel">
+    <h2>没有回执？先看一张样例</h2>
+    <p class="hint">一键生成内置样例负载的回执（冷/热各跑一遍并自校验），马上看到完整的账目长什么样。</p>
+    <div class="actions"><button id="demoBtn" type="button" class="btn primary">生成并验证样例回执</button></div>
+  </section>
+
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+  <section id="reports" aria-label="验证结果"></section>
+
+  <section id="emptyState" class="empty">
+    <h2>怎么读一张回执</h2>
+    <ul class="legend">
+      <li><span class="dot green" aria-hidden="true"></span><strong>完整（complete）</strong>——账目全覆盖，可以按回执的结论汇报。</li>
+      <li><span class="dot amber" aria-hidden="true"></span><strong>有警告 / 部分 / 仅分诊</strong>——先读「未覆盖」一栏，没查的不能当查过。</li>
+      <li><span class="dot red" aria-hidden="true"></span><strong>失败 / 校验不通过</strong>——账目对不上或回执被改过，别信它的结论。</li>
+    </ul>
+  </section>
+
+  <footer class="foot">
+    <p>receiptvet 是账本和验证器：它不替工具干活，它让「完成」这句话有账可查。命令行与 MCP 见仓库 README。</p>
+    <p class="foot-small">当前构建未做代码签名（没有买证书），第一次打开可能被系统拦一下，打开方法见 app/README.md。</p>
+    <button id="clearBtn" type="button" class="clear" hidden>清空上面的结果</button>
+  </footer>
+</main>
+<script src="main.js"></script>
+</body>
+</html>

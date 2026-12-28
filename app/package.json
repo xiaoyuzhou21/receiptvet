@@ -1,0 +1,12 @@
+{
+  "name": "receiptvet-app",
+  "version": "0.2.0",
+  "private": true,
+  "description": "receiptvet desktop app packaging (Tauri CLI only; frontend is plain HTML/CSS/JS in ui/)",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

@@ -1,0 +1,30 @@
+[package]
+name = "receiptvet-app"
+# Keep in sync with the CLI version in ../../Cargo.toml.
+version = "0.2.0"
+edition = "2021"
+description = "receiptvet desktop app (Tauri shell around the receiptvet CLI sidecar)."
+license = "MIT"
+repository = "https://github.com/xiaoyuzhou21/receiptvet"
+
+# Own workspace root: never joins or disturbs the CLI crate at repo root.
+[workspace]
+
+[[bin]]
+name = "receiptvet-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
