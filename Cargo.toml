@@ -3,12 +3,12 @@ name = "receiptvet"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.74"
-description = "Deterministic receipt/1 ledger for tools and agents: status derived from accounts, mandatory uncovered, machine-readable claims, content-addressed cache. Zero dependencies."
+description = "Deterministic receipt/1 ledger + taint/1 provenance authorization for tools and agents: status derived from accounts, mandatory uncovered, machine-readable claims, content-addressed cache, source-labelled tool args. Zero dependencies."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/xiaoyuzhou21/receiptvet"
 homepage = "https://github.com/xiaoyuzhou21/receiptvet"
-keywords = ["cli", "agent", "receipt", "audit", "cache"]
+keywords = ["cli", "agent", "receipt", "taint", "security"]
 categories = ["command-line-utilities"]
 
 [[bin]]

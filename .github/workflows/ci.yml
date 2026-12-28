@@ -39,3 +39,10 @@ jobs:
           test "$code" -eq 1
           cargo run --release -- seal examples/draft-receipt.json --out sealed.json --json || test $? -eq 1
           cargo run --release -- verify sealed.json --json || test $? -eq 1
+          set +e
+          cargo run --release -- authorize examples/authorize-call.json --receipt auth-receipt.json --json
+          code=$?
+          set -e
+          test "$code" -eq 3
+          cargo run --release -- verify auth-receipt.json --json || test $? -eq 1
+          cargo run --release -- schema taint | grep -q taint/1

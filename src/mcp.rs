@@ -1,10 +1,14 @@
 //! MCP server over stdio (JSON-RPC 2.0, newline-delimited).
-//! Tools: receipt_seal, receipt_verify, receipt_run, receipt_tools.
+//! Tools: receipt_seal, receipt_verify, receipt_run, receipt_tools,
+//! receipt_authorize (taint/1 provenance authorization).
 //! Paths must be absolute; there is no force/overwrite parameter anywhere.
 
 use crate::json::{parse, Value};
 use crate::receipt::{seal_receipt, verify_receipt};
 use crate::run::{run_calls, RunConfig};
+use crate::taint::{
+    authorization_receipt, authorize, parse_args, parse_label_map, Policy, Verdict,
+};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
@@ -85,7 +89,7 @@ fn tool_defs() -> Value {
             (
                 "description",
                 Value::s(
-                    "Run deterministic read-only tool calls (echo/upper/hash_text/sum/analyze_file/count_pattern/hash_file) with a content-addressed cache and hash-chained per-call receipts. File paths must be absolute. Returns results plus the sealed receipt/1; status complete_with_warnings means read uncovered/claims before reporting success.",
+                    "Run deterministic read-only tool calls (echo/upper/hash_text/sum/analyze_file/count_pattern/hash_file) with a content-addressed cache and hash-chained per-call receipts. File paths must be absolute. Set require_labels=true or pass a taint-policy/1 policy to gate every call by provenance (calls carry labels:{arg:{trust,origin,via}}; deny/ask never execute and are recorded in the ledger). Returns results plus the sealed receipt/1; status complete_with_warnings means read uncovered/claims before reporting success.",
                 ),
             ),
             (
@@ -98,7 +102,7 @@ fn tool_defs() -> Value {
                                 ("type", Value::s("array")),
                                 (
                                     "description",
-                                    Value::s("calls: [{id, tool, args, depends_on?, cache?}]"),
+                                    Value::s("calls: [{id, tool, args, depends_on?, cache?, labels?}]"),
                                 ),
                             ]),
                         ),
@@ -107,8 +111,77 @@ fn tool_defs() -> Value {
                             "no_cache",
                             Value::obj(vec![("type", Value::s("boolean"))]),
                         ),
+                        (
+                            "require_labels",
+                            Value::obj(vec![("type", Value::s("boolean"))]),
+                        ),
+                        (
+                            "policy",
+                            Value::obj(vec![
+                                ("type", Value::s("object")),
+                                (
+                                    "description",
+                                    Value::s("taint-policy/1 document; implies require_labels"),
+                                ),
+                            ]),
+                        ),
                     ],
                     vec!["calls"],
+                ),
+            ),
+            (
+                "annotations",
+                Value::obj(vec![
+                    ("readOnlyHint", Value::Bool(true)),
+                    ("destructiveHint", Value::Bool(false)),
+                ]),
+            ),
+        ]),
+        Value::obj(vec![
+            ("name", Value::s("receipt_authorize")),
+            (
+                "description",
+                Value::s(
+                    "taint/1 provenance authorization BEFORE executing a tool call: each arg carries a source label {value, $label:{trust: untrusted-web|llm|tool|trusted|user, origin, via, endorsed_by?}} (or plain args + labels map). Sensitive args (payee/amount/delete path/shell/email recipient/POST url) require trusted/user; untrusted-derived denies, llm/tool-derived asks for user endorsement, unlabelled/unknown fails closed. Returns allow|ask|deny per arg with reason codes plus a sealed receipt/1 recording the decisions (values as digests only). Optional policy {schema:taint-policy/1, tools:{tool:{arg:min-trust}}} merges over the built-in table.",
+                ),
+            ),
+            (
+                "inputSchema",
+                obj(
+                    vec![
+                        ("tool", string()),
+                        (
+                            "args",
+                            Value::obj(vec![
+                                ("type", Value::s("object")),
+                                (
+                                    "description",
+                                    Value::s("labelled args: {arg: {value, $label:{trust, origin?, via?, endorsed_by?}}}"),
+                                ),
+                            ]),
+                        ),
+                        (
+                            "labels",
+                            Value::obj(vec![
+                                ("type", Value::s("object")),
+                                (
+                                    "description",
+                                    Value::s("alternative: plain args + {arg: {trust, origin?, via?}}"),
+                                ),
+                            ]),
+                        ),
+                        (
+                            "policy",
+                            Value::obj(vec![
+                                ("type", Value::s("object")),
+                                (
+                                    "description",
+                                    Value::s("taint-policy/1 document merged over built-in policy"),
+                                ),
+                            ]),
+                        ),
+                    ],
+                    vec!["tool", "args"],
                 ),
             ),
             (
@@ -276,12 +349,38 @@ fn call_tool(name: &str, args: &Value) -> Value {
                         .unwrap_or_else(|| PathBuf::from(".receiptvet-cache")),
                 )
             };
+            let policy = match args.get("policy") {
+                Some(doc) => match Policy::from_json(doc) {
+                    Ok(p) => Some(p),
+                    Err(e) => {
+                        return tool_result(
+                            Value::obj(vec![
+                                ("ok", Value::Bool(false)),
+                                ("problems", Value::Arr(vec![Value::s(&e)])),
+                            ]),
+                            true,
+                        )
+                    }
+                },
+                None => {
+                    if args
+                        .get("require_labels")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        Some(Policy::builtin())
+                    } else {
+                        None
+                    }
+                }
+            };
             let mut events: Vec<Value> = Vec::new();
             let outcome = run_calls(
                 &calls,
                 &RunConfig {
                     cache_dir,
                     prev_receipt_digest: None,
+                    policy,
                 },
                 &mut |v| events.push(v.clone()),
             );
@@ -298,10 +397,95 @@ fn call_tool(name: &str, args: &Value) -> Value {
                     ("status", Value::s(&outcome.status)),
                     ("exit_code", Value::i(outcome.exit_code as i64)),
                     ("results", Value::Arr(results)),
+                    ("authorization_denied", Value::u(outcome.denied)),
+                    ("authorization_ask", Value::u(outcome.ask)),
                     ("receipt", outcome.receipt),
                 ]),
                 outcome.status == "failed",
             )
+        }
+        "receipt_authorize" => {
+            let (Some(tool), Some(call_args)) =
+                (args.get("tool").and_then(|t| t.as_str()), args.get("args"))
+            else {
+                return tool_result(
+                    Value::obj(vec![
+                        ("ok", Value::Bool(false)),
+                        (
+                            "problems",
+                            Value::Arr(vec![Value::s("missing 'tool' or 'args'")]),
+                        ),
+                    ]),
+                    true,
+                );
+            };
+            let policy = match args.get("policy") {
+                Some(doc) => match Policy::from_json(doc) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        return tool_result(
+                            Value::obj(vec![
+                                ("ok", Value::Bool(false)),
+                                ("problems", Value::Arr(vec![Value::s(&e)])),
+                            ]),
+                            true,
+                        )
+                    }
+                },
+                None => Policy::builtin(),
+            };
+            let labeled = match args.get("labels") {
+                Some(labels) => parse_label_map(labels, call_args),
+                None => parse_args(call_args),
+            };
+            match labeled {
+                Ok(labeled) => {
+                    let decision = authorize(&policy, tool, &labeled);
+                    let input =
+                        Value::obj(vec![("tool", Value::s(tool)), ("args", call_args.clone())])
+                            .to_canonical();
+                    let receipt = match authorization_receipt(
+                        std::slice::from_ref(&decision),
+                        &policy,
+                        "call.json",
+                        input.as_bytes(),
+                        None,
+                    ) {
+                        Ok(r) => r,
+                        Err(problems) => {
+                            return tool_result(
+                                Value::obj(vec![
+                                    ("ok", Value::Bool(false)),
+                                    (
+                                        "problems",
+                                        Value::Arr(
+                                            problems.into_iter().map(|p| Value::s(&p)).collect(),
+                                        ),
+                                    ),
+                                ]),
+                                true,
+                            )
+                        }
+                    };
+                    tool_result(
+                        Value::obj(vec![
+                            ("ok", Value::Bool(decision.verdict == Verdict::Allow)),
+                            ("verdict", Value::s(decision.verdict.name())),
+                            ("decision", decision.to_record()),
+                            ("policy_sha256", Value::s(&policy.digest())),
+                            ("receipt", receipt),
+                        ]),
+                        decision.verdict == Verdict::Deny,
+                    )
+                }
+                Err(e) => tool_result(
+                    Value::obj(vec![
+                        ("ok", Value::Bool(false)),
+                        ("problems", Value::Arr(vec![Value::s(&e)])),
+                    ]),
+                    true,
+                ),
+            }
         }
         "receipt_tools" => tool_result(
             Value::obj(vec![(

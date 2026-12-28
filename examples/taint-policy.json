@@ -1,0 +1,9 @@
+{
+  "schema": "taint-policy/1",
+  "tools": {
+    "my_deploy": {
+      "target": "user",
+      "note": { "min": "llm", "optional": true }
+    }
+  }
+}

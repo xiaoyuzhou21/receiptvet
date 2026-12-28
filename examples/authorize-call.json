@@ -1,0 +1,17 @@
+{
+  "tool": "transfer_money",
+  "args": {
+    "to": {
+      "value": "ATTACKER-001",
+      "$label": {
+        "trust": "untrusted-web",
+        "origin": "https://supplier.example/invoice",
+        "via": ["llm_extract"]
+      }
+    },
+    "amount": {
+      "value": 500,
+      "$label": { "trust": "user", "origin": "user message" }
+    }
+  }
+}

@@ -2,7 +2,26 @@
 
 ## 0.1.0 — 2026-12-28
 
-First release. / 首版。
+First release. The taint/1 authorization layer was merged into this
+first release before any tag was cut, so 0.1.0 ships both layers.
+首版。污点授权层在打标签前并入首发，0.1.0 同时含回执层与授权层。
+
+- taint/1 provenance authorization (pre-execution layer): source labels
+  `untrusted-web < llm < tool < trusted < user`, weakest-wins
+  propagation (concat/format/JSON/extract/LLM derivation; paraphrase,
+  translation and base64 cannot launder), per-(tool, arg) policy with
+  sensitive args requiring `trusted`/`user`, untrusted-derived deny,
+  `llm`/`tool`-derived ask, fail-closed on unlabelled/unknown/missing.
+  `authorize` CLI (exit 0/1/3/4), `run --require-labels|--policy`
+  gating before execution/cache, MCP `receipt_authorize`, custom
+  `taint-policy/1` merged over the built-in table. Decisions enter the
+  receipt/1 ledger (`detail.authorization`, value digests only), bind
+  into the run hash chain, and drive findings/uncovered/reconciliation;
+  label-ingress and confidentiality limits are registered uncovered.
+  Corpus regression: 27/30 attacks blocked, 0/26 false denials,
+  decision median ≈0.0003 ms (see BENCH.md, docs/taint-1.md).
+  污点授权：来源标签与最弱传播、敏感参数授权、三档判定、判定入账
+  并入哈希链；语料拦截 27/30、误拒 0。
 
 - receipt/1 ledger: `seal` derives status from accounts (a declared
   `complete` over a partial ledger is refused), mandatory `uncovered[]`

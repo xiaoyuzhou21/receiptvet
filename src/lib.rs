@@ -1,4 +1,5 @@
-//! receiptvet — deterministic receipt/1 ledger for tools and agents.
+//! receiptvet — deterministic receipt/1 ledger for tools and agents, with a taint/1
+//! provenance authorization layer in front of tool execution.
 //!
 //! Status derived from accounts, mandatory `uncovered[]`, machine-readable
 //! `claims.allowed/forbidden`, content-addressed cache, hash-chained
@@ -15,6 +16,7 @@ pub mod mcp;
 pub mod receipt;
 pub mod run;
 pub mod sha256;
+pub mod taint;
 pub mod tools;
 pub mod view;
 

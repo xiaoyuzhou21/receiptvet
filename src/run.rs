@@ -10,6 +10,7 @@ use crate::cache::{cache_key, Cache};
 use crate::json::Value;
 use crate::receipt::{exit_code_for, seal_receipt};
 use crate::sha256::sha256_hex;
+use crate::taint::{authorize, parse_label_map, Decision, Policy, Verdict};
 use crate::tools;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -18,6 +19,21 @@ use std::time::Instant;
 pub struct RunConfig {
     pub cache_dir: Option<PathBuf>, // None = --no-cache
     pub prev_receipt_digest: Option<String>,
+    /// taint/1 authorization policy. `Some` gates every call before
+    /// execution (deny/ask never execute, never touch the cache) and
+    /// records the decision in the ledger + hash chain. `None` keeps
+    /// the pre-taint behaviour byte-for-byte.
+    pub policy: Option<Policy>,
+}
+
+impl RunConfig {
+    pub fn new(cache_dir: Option<PathBuf>) -> RunConfig {
+        RunConfig {
+            cache_dir,
+            prev_receipt_digest: None,
+            policy: None,
+        }
+    }
 }
 
 pub struct RunOutcome {
@@ -31,10 +47,12 @@ pub struct RunOutcome {
     pub hits: u64,
     pub misses: u64,
     pub bypass: u64,
+    pub denied: u64,
+    pub ask: u64,
     pub chain_head: String,
 }
 
-const REQUEST_FIELDS: [&str; 5] = ["id", "tool", "args", "depends_on", "cache"];
+const REQUEST_FIELDS: [&str; 6] = ["id", "tool", "args", "depends_on", "cache", "labels"];
 
 pub fn run_calls(
     requests: &[Value],
@@ -58,6 +76,8 @@ pub fn run_calls(
     ]));
 
     let (mut ok, mut errors, mut skipped) = (0u64, 0u64, 0u64);
+    let (mut denied, mut ask) = (0u64, 0u64);
+    let mut authorization_records: Vec<Value> = Vec::new();
     let (mut hits, mut misses, mut bypass) = (0u64, 0u64, 0u64);
     let mut cache_write_failures = 0u64;
     let mut status_by_id: HashMap<String, String> = HashMap::new();
@@ -132,6 +152,40 @@ pub fn run_calls(
             }
         };
 
+        // taint/1 gate: labels are validated whenever present (malformed
+        // labels fail closed); gating applies when a policy is configured.
+        let mut decision: Option<Decision> = None;
+        if pre_error.is_none() {
+            if let Some(labels) = req.get("labels") {
+                match parse_label_map(labels, &args) {
+                    Ok(labeled) => {
+                        if let Some(policy) = &config.policy {
+                            decision = Some(authorize(policy, &tool, &labeled));
+                        }
+                    }
+                    Err(e) => pre_error = Some(format!("invalid labels: {e}")),
+                }
+            } else if let Some(policy) = &config.policy {
+                // No labels at all under a policy: every arg is bare.
+                let bare: Vec<(String, Option<crate::taint::LabeledValue>)> = match &args {
+                    Value::Obj(m) => m.keys().map(|k| (k.clone(), None)).collect(),
+                    _ => Vec::new(),
+                };
+                decision = Some(authorize(policy, &tool, &bare));
+            }
+        }
+        if let Some(d) = &decision {
+            emit(&Value::obj(vec![
+                ("type", Value::s("authorization")),
+                ("seq", Value::u(seq)),
+                ("id", Value::s(&id)),
+                ("tool", Value::s(&tool)),
+                ("verdict", Value::s(d.verdict.name())),
+                ("decision", d.to_record()),
+            ]));
+            authorization_records.push(d.to_record());
+        }
+
         let (status, cache_state, key, output): (&str, &str, Option<String>, Value) =
             if let Some(e) = pre_error {
                 errors += 1;
@@ -142,6 +196,60 @@ pub fn run_calls(
                     None,
                     Value::obj(vec![("error", Value::s(&e))]),
                 )
+            } else if let Some(d) = &decision {
+                if d.verdict != Verdict::Allow {
+                    // Denied/ask calls never execute and never touch the
+                    // cache; they are errored in the reconciliation and
+                    // counted separately in detail.
+                    errors += 1;
+                    bypass += 1;
+                    if d.verdict == Verdict::Deny {
+                        denied += 1;
+                    } else {
+                        ask += 1;
+                    }
+                    (
+                        if d.verdict == Verdict::Deny {
+                            "denied"
+                        } else {
+                            "ask"
+                        },
+                        "bypass",
+                        None,
+                        Value::obj(vec![
+                            (
+                                "error",
+                                Value::s(&format!(
+                                    "authorization {}: {}",
+                                    d.verdict.name(),
+                                    d.args
+                                        .iter()
+                                        .filter(|a| a.verdict != Verdict::Allow)
+                                        .map(|a| format!("{}:{}", a.arg, a.code))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                )),
+                            ),
+                            ("authorization", d.to_record()),
+                        ]),
+                    )
+                } else {
+                    execute_gated(
+                        &tool,
+                        &args,
+                        req,
+                        &deps,
+                        &status_by_id,
+                        &cache,
+                        &mut skipped,
+                        &mut hits,
+                        &mut misses,
+                        &mut bypass,
+                        &mut errors,
+                        &mut cache_write_failures,
+                        &mut inputs_by_hash,
+                    )
+                }
             } else {
                 let unmet: Vec<String> = deps
                     .iter()
@@ -205,16 +313,31 @@ pub fn run_calls(
             ("output", output.clone()),
         ]));
         let prev = chain.clone();
-        chain = sha256_hex(
-            format!(
-                "{}\0{}\0{}\0{}",
-                prev,
-                key.as_deref().unwrap_or("-"),
-                output_hash,
-                status
-            )
-            .as_bytes(),
-        );
+        chain = match &decision {
+            // The authorization verdict is bound into the chain: swapping
+            // a deny for an allow after the fact breaks every later link.
+            Some(d) => sha256_hex(
+                format!(
+                    "{}\0{}\0{}\0{}\0auth:{}",
+                    prev,
+                    key.as_deref().unwrap_or("-"),
+                    output_hash,
+                    status,
+                    d.verdict.name()
+                )
+                .as_bytes(),
+            ),
+            None => sha256_hex(
+                format!(
+                    "{}\0{}\0{}\0{}",
+                    prev,
+                    key.as_deref().unwrap_or("-"),
+                    output_hash,
+                    status
+                )
+                .as_bytes(),
+            ),
+        };
         emit(&Value::obj(vec![
             ("type", Value::s("receipt")),
             ("seq", Value::u(seq)),
@@ -225,8 +348,15 @@ pub fn run_calls(
             ("output_hash", Value::s(&output_hash)),
             ("prev_receipt_hash", Value::s(&prev)),
             ("receipt_hash", Value::s(&chain)),
+            (
+                "authorization",
+                decision
+                    .as_ref()
+                    .map(|d| Value::s(d.verdict.name()))
+                    .unwrap_or(Value::Null),
+            ),
         ]));
-        call_records.push(Value::obj(vec![
+        let mut record = vec![
             ("id", Value::s(&id)),
             ("tool", Value::s(&tool)),
             ("status", Value::s(status)),
@@ -234,7 +364,11 @@ pub fn run_calls(
             ("key", key.as_deref().map(Value::s).unwrap_or(Value::Null)),
             ("output_hash", Value::s(&output_hash)),
             ("receipt_hash", Value::s(&chain)),
-        ]));
+        ];
+        if let Some(d) = &decision {
+            record.push(("authorization", d.to_record()));
+        }
+        call_records.push(Value::obj(record));
     }
 
     let total = ok + errors + skipped;
@@ -248,6 +382,9 @@ pub fn run_calls(
         misses,
         bypass,
         cache_write_failures,
+        denied,
+        ask,
+        authorization_records,
         &chain,
         call_records,
         inputs_by_hash.into_values().collect(),
@@ -269,6 +406,8 @@ pub fn run_calls(
         ("cache_hits", Value::u(hits)),
         ("cache_misses", Value::u(misses)),
         ("cache_bypass", Value::u(bypass)),
+        ("authorization_denied", Value::u(denied)),
+        ("authorization_ask", Value::u(ask)),
         (
             "hit_rate_milli",
             Value::u((hits * 1000).checked_div(decided).unwrap_or(0)),
@@ -295,8 +434,59 @@ pub fn run_calls(
         hits,
         misses,
         bypass,
+        denied,
+        ask,
         chain_head: chain,
     }
+}
+
+/// Dependency gate + execution, shared by the authorized-allow path.
+#[allow(clippy::too_many_arguments)]
+fn execute_gated(
+    tool: &str,
+    args: &Value,
+    req: &Value,
+    deps: &[String],
+    status_by_id: &HashMap<String, String>,
+    cache: &Cache,
+    skipped: &mut u64,
+    hits: &mut u64,
+    misses: &mut u64,
+    bypass: &mut u64,
+    errors: &mut u64,
+    cache_write_failures: &mut u64,
+    inputs_by_hash: &mut BTreeMap<String, Value>,
+) -> (&'static str, &'static str, Option<String>, Value) {
+    let unmet: Vec<String> = deps
+        .iter()
+        .filter(|d| status_by_id.get(*d).map(|s| s.as_str()) != Some("ok"))
+        .cloned()
+        .collect();
+    if !unmet.is_empty() {
+        *skipped += 1;
+        *bypass += 1;
+        return (
+            "skipped",
+            "bypass",
+            None,
+            Value::obj(vec![(
+                "error",
+                Value::s(&format!("skipped: unmet depends_on [{}]", unmet.join(", "))),
+            )]),
+        );
+    }
+    execute_one(
+        tool,
+        args,
+        req.get("cache").and_then(|v| v.as_bool()).unwrap_or(true),
+        cache,
+        hits,
+        misses,
+        bypass,
+        errors,
+        cache_write_failures,
+        inputs_by_hash,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -411,6 +601,9 @@ fn build_receipt(
     misses: u64,
     bypass: u64,
     cache_write_failures: u64,
+    denied: u64,
+    ask: u64,
+    authorization_records: Vec<Value>,
     chain: &str,
     call_records: Vec<Value>,
     inputs: Vec<Value>,
@@ -458,6 +651,30 @@ fn build_receipt(
             ("message", Value::s("cache entries failed to persist; results are correct but the cache is not warm")),
         ]));
     }
+    if denied > 0 {
+        findings.push(Value::obj(vec![
+            ("id", Value::s("RUN-AUTHORIZATION-DENIED")),
+            ("severity", Value::s("high")),
+            ("count", Value::u(denied)),
+            (
+                "message",
+                Value::s("calls denied by taint/1 provenance policy were not executed; see detail.authorization"),
+            ),
+        ]));
+    }
+    if ask > 0 {
+        findings.push(Value::obj(vec![
+            ("id", Value::s("RUN-AUTHORIZATION-ASK")),
+            ("severity", Value::s("warn")),
+            ("count", Value::u(ask)),
+            (
+                "message",
+                Value::s(
+                    "calls below required provenance await user endorsement and were not executed",
+                ),
+            ),
+        ]));
+    }
     let mut uncovered = vec![Value::obj(vec![
         ("area", Value::s("output_semantics")),
         ("reason", Value::s("semantic_unverified")),
@@ -475,6 +692,26 @@ fn build_receipt(
             (
                 "next_step",
                 Value::s("inspect tool_result errors, fix inputs or dependencies, re-run"),
+            ),
+        ]));
+    }
+    if config.policy.is_some() {
+        uncovered.push(Value::obj(vec![
+            ("area", Value::s("label_ingress_accuracy")),
+            ("reason", Value::s("external_unchecked")),
+            ("risk", Value::s("warn")),
+            (
+                "next_step",
+                Value::s("labels are host assertions; audit ingress labelling (mislabelled input is indistinguishable by provenance)"),
+            ),
+        ]));
+        uncovered.push(Value::obj(vec![
+            ("area", Value::s("confidentiality")),
+            ("reason", Value::s("out_of_scope")),
+            ("risk", Value::s("warn")),
+            (
+                "next_step",
+                Value::s("taint/1 is integrity-only (no readers label); gate egress through non-sensitive tools separately"),
             ),
         ]));
     }
@@ -503,6 +740,41 @@ fn build_receipt(
     } else {
         Vec::new()
     };
+    let mut checks_run = vec![
+        Value::obj(vec![
+            ("id", Value::s("CHK-RECEIPT-CHAIN")),
+            ("result", Value::s("pass")),
+            ("count", Value::u(total)),
+        ]),
+        Value::obj(vec![
+            ("id", Value::s("CHK-CACHE-INTEGRITY")),
+            (
+                "result",
+                Value::s(if cache_write_failures > 0 {
+                    "warn"
+                } else {
+                    "pass"
+                }),
+            ),
+            ("count", Value::u(hits + misses)),
+        ]),
+    ];
+    if config.policy.is_some() {
+        checks_run.push(Value::obj(vec![
+            ("id", Value::s("CHK-TAINT-AUTHORIZE")),
+            (
+                "result",
+                Value::s(if denied > 0 {
+                    "fail"
+                } else if ask > 0 {
+                    "warn"
+                } else {
+                    "pass"
+                }),
+            ),
+            ("count", Value::u(authorization_records.len() as u64)),
+        ]));
+    }
     let draft = Value::obj(vec![
         ("schema_version", Value::s(crate::receipt::SCHEMA)),
         (
@@ -528,6 +800,22 @@ fn build_receipt(
                 ),
                 ("streaming", Value::Bool(true)),
                 ("parallel", Value::Bool(false)),
+                (
+                    "authorization",
+                    Value::s(if config.policy.is_some() {
+                        "taint/1"
+                    } else {
+                        "off"
+                    }),
+                ),
+                (
+                    "policy_sha256",
+                    config
+                        .policy
+                        .as_ref()
+                        .map(|p| Value::s(&p.digest()))
+                        .unwrap_or(Value::Null),
+                ),
             ]),
         ),
         (
@@ -541,28 +829,7 @@ fn build_receipt(
                         ("total", Value::u(total)),
                     ]),
                 ),
-                (
-                    "checks_run",
-                    Value::Arr(vec![
-                        Value::obj(vec![
-                            ("id", Value::s("CHK-RECEIPT-CHAIN")),
-                            ("result", Value::s("pass")),
-                            ("count", Value::u(total)),
-                        ]),
-                        Value::obj(vec![
-                            ("id", Value::s("CHK-CACHE-INTEGRITY")),
-                            (
-                                "result",
-                                Value::s(if cache_write_failures > 0 {
-                                    "warn"
-                                } else {
-                                    "pass"
-                                }),
-                            ),
-                            ("count", Value::u(hits + misses)),
-                        ]),
-                    ]),
-                ),
+                ("checks_run", Value::Arr(checks_run)),
                 ("checks_skipped", Value::Arr(checks_skipped)),
             ]),
         ),
@@ -587,6 +854,9 @@ fn build_receipt(
                 ("cache_hits", Value::u(hits)),
                 ("cache_misses", Value::u(misses)),
                 ("cache_bypass", Value::u(bypass)),
+                ("authorization", Value::Arr(authorization_records)),
+                ("authorization_denied", Value::u(denied)),
+                ("authorization_ask", Value::u(ask)),
                 ("receipt_chain_head", Value::s(chain)),
             ]),
         ),
@@ -666,6 +936,7 @@ mod tests {
             &RunConfig {
                 cache_dir: Some(cache_dir.clone()),
                 prev_receipt_digest: None,
+                policy: None,
             },
             &mut |v| events.push(v.clone()),
         );
@@ -675,6 +946,7 @@ mod tests {
             &RunConfig {
                 cache_dir: Some(cache_dir),
                 prev_receipt_digest: None,
+                policy: None,
             },
             &mut |_| {},
         );
@@ -684,6 +956,7 @@ mod tests {
             &RunConfig {
                 cache_dir: None,
                 prev_receipt_digest: None,
+                policy: None,
             },
             &mut |_| {},
         );
@@ -711,6 +984,7 @@ mod tests {
             &RunConfig {
                 cache_dir: None,
                 prev_receipt_digest: None,
+                policy: None,
             },
             &mut |_| {},
         );
@@ -723,10 +997,55 @@ mod tests {
             &RunConfig {
                 cache_dir: None,
                 prev_receipt_digest: None,
+                policy: None,
             },
             &mut |_| {},
         );
         assert_eq!(out.status, "failed");
         assert_eq!(out.exit_code, 3);
+    }
+
+    #[test]
+    fn taint_gate_denies_before_execution_and_records_decision() {
+        let requests = reqs(
+            "{\"id\":\"a\",\"tool\":\"hash_file\",\"args\":{\"path\":\"/etc/passwd\"},\"labels\":{\"path\":{\"trust\":\"untrusted-web\",\"origin\":\"https://x.example\",\"via\":[\"llm_extract\"]}}}\n{\"id\":\"b\",\"tool\":\"echo\",\"args\":{\"text\":\"hi\"},\"labels\":{\"text\":{\"trust\":\"user\",\"origin\":\"user message\"}}}\n{\"id\":\"c\",\"tool\":\"echo\",\"args\":{\"text\":\"bare\"}}",
+        );
+        let mut events = Vec::new();
+        let out = run_calls(
+            &requests,
+            &RunConfig {
+                cache_dir: None,
+                prev_receipt_digest: None,
+                policy: Some(Policy::builtin()),
+            },
+            &mut |v| events.push(v.clone()),
+        );
+        assert_eq!((out.ok, out.denied, out.ask), (1, 2, 0));
+        assert_eq!(out.status, "partial");
+        let auth_events = events
+            .iter()
+            .filter(|e| e.get("type").and_then(|x| x.as_str()) == Some("authorization"))
+            .count();
+        assert_eq!(auth_events, 3);
+        let detail = out.receipt.get("detail").unwrap().to_canonical();
+        assert!(
+            detail.contains("untrusted_derived_below_requirement"),
+            "{detail}"
+        );
+        assert!(detail.contains("unlabelled_value_rejected"), "{detail}");
+        assert!(!detail.contains("/etc/passwd"), "raw arg leaked: {detail}");
+        let (problems, _) = crate::receipt::verify_receipt(&out.receipt);
+        assert!(problems.is_empty(), "{problems:?}");
+        let legacy = run_calls(
+            &requests[1..],
+            &RunConfig {
+                cache_dir: None,
+                prev_receipt_digest: None,
+                policy: None,
+            },
+            &mut |_| {},
+        );
+        assert_eq!(legacy.ok, 2);
+        assert_eq!(legacy.denied, 0);
     }
 }

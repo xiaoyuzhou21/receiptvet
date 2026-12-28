@@ -3,24 +3,31 @@
 > Deterministic receipt/1 ledger for tools and agents: status derived
 > from accounts, mandatory uncovered[], machine-readable
 > claims.allowed/forbidden, content-addressed cache, hash-chained
-> per-call receipts. Zero-dependency Rust, MIT, Chinese interface by
+> per-call receipts. Plus taint/1 provenance authorization: source
+> labels (untrusted-web<llm<tool<trusted<user), weakest-wins
+> propagation, sensitive tool args require trusted/user,
+> untrusted-derived denies, llm/tool-derived asks; decisions recorded
+> in the ledger. Zero-dependency Rust, MIT, Chinese interface by
 > default (--lang en), MCP over stdio.
 
 Install: download the release archive for your platform from
 https://github.com/xiaoyuzhou21/receiptvet/releases, verify against
 SHA256SUMS.txt, put the `receiptvet` binary on PATH. Or run install.sh
 (Linux/macOS) / install.ps1 (Windows) from the repository root.
-Not on crates.io.
+Also on crates.io: cargo install receiptvet.
 
 Key commands: `receiptvet demo`, `receiptvet seal draft.json --out receipt.json`,
 `receiptvet verify receipt.json [--check-files DIR] [--prev FILE]`,
 `receiptvet run --receipt receipt.json` (JSONL tool calls on stdin),
 `receiptvet view receipt.json --out receipt.html`, `receiptvet mcp`,
-`receiptvet schema`.
+`receiptvet schema [taint]`, `receiptvet authorize call.json`
+(taint/1 provenance decision, exit 0 allow/1 ask/3 deny),
+`receiptvet run --require-labels` (gate tool calls by provenance).
 
 Exit codes: 0 complete, 1 read the receipt first, 2 usage/IO,
 3 failed, 4 verification invalid.
 
 Docs: README.md (English), README.zh-CN.md (中文), docs/receipt-1.md
-(spec), BENCH.md (paired cache measurement with caveats),
+(receipt spec), docs/taint-1.md (taint/1 spec, bilingual), BENCH.md
+(paired cache + taint corpus/latency, with caveats),
 skills/receiptvet/SKILL.md (agent skill).

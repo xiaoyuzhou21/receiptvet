@@ -1,8 +1,8 @@
 # receiptvet
 
-**Deterministic receipts for tools and agents: status derived from accounts, mandatory `uncovered`, machine-readable claims.**
+**Deterministic receipts for tools and agents: status derived from accounts, mandatory `uncovered`, machine-readable claims — and provenance decides whether tool arguments may execute.**
 
-[中文说明](README.zh-CN.md) · [receipt/1 spec](docs/receipt-1.md) · [Benchmark](BENCH.md) · [Changelog](CHANGELOG.md)
+[中文说明](README.zh-CN.md) · [receipt/1 spec](docs/receipt-1.md) · [taint/1 authorization](docs/taint-1.md) · [Benchmark](BENCH.md) · [Changelog](CHANGELOG.md)
 
 Every tool that says "done / passed / no problems" should emit a receipt:
 what was examined, what was *not* examined, what was dropped, and what may
@@ -25,6 +25,13 @@ SHA-256 hand-written on std).
    bound what a report, CI gate or agent may say. Universal claims
    ("all clean", "fully processed") over a non-complete ledger fail
    verification.
+4. **Provenance authorizes (taint/1, the pre-execution layer).** Every
+   value carries a source label (`untrusted-web < llm < tool < trusted
+   < user`); propagation takes the weakest input, so paraphrase /
+   translation / base64 never launders untrusted text. Sensitive tool
+   arguments require `trusted`/`user`; untrusted-derived denies,
+   `llm`/`tool`-derived asks for endorsement; decisions enter the
+   ledger and the hash chain. See [docs/taint-1.md](docs/taint-1.md).
 
 ## Quick start
 
@@ -54,6 +61,16 @@ printf '%s\n' \
   | receiptvet run --receipt receipt.json
 ```
 
+Authorize by provenance before executing (a web-invoice payee is denied,
+and the decision is recorded):
+
+```bash
+receiptvet authorize examples/authorize-call.json --receipt auth-receipt.json
+# transfer_money: DENY (to is untrusted-derived, requires >= trusted), exit 3
+printf '%s\n' '{"id":"a","tool":"hash_file","args":{"path":"data.txt"},"labels":{"path":{"trust":"tool","origin":"file listing"}}}' \
+  | receiptvet run --require-labels --receipt receipt.json
+```
+
 A cache hit skips execution, never the ledger: the call is still recorded
 and chained. Identity is file *content* (SHA-256), not path or mtime, so
 changed content can never hit a stale result, and a corrupt cache entry
@@ -65,13 +82,14 @@ self-heals as a miss instead of returning a wrong answer.
 |---|---|
 | `seal <draft.json\|-> [--out FILE]` | Validate a ledger, derive status, fill claims, stamp digest |
 | `verify <receipt.json> [--check-files DIR] [--prev FILE]` | Re-derive status, recompute digest, check reconciliation/claims, optionally re-hash files and check the receipt chain |
-| `run [--input FILE] [--cache-dir DIR] [--no-cache] [--receipt FILE]` | Streaming JSONL tool calls → events + sealed receipt/1 |
+| `run [--input FILE] [--cache-dir DIR] [--no-cache] [--receipt FILE] [--require-labels\|--policy FILE]` | Streaming JSONL tool calls → events + sealed receipt/1; optional taint/1 pre-authorization |
+| `authorize <call.json\|-> [--policy FILE] [--receipt FILE]` | taint/1 provenance decision (0 allow / 1 ask / 3 deny / 4 invalid) |
 | `demo [--out DIR] [--force]` | Deterministic sample, cold+hot run, self-verification, HTML viewer |
 | `view <receipt.json> [--out FILE.html]` | Standalone offline HTML receipt viewer |
 | `tools` | List built-in deterministic tools |
 | `cache stats\|prune` | Inspect / evict the content-addressed cache |
-| `schema` | Print the receipt/1 structure |
-| `mcp` | MCP server over stdio (`receipt_seal`, `receipt_verify`, `receipt_run`, `receipt_tools`) |
+| `schema [taint]` | Print the receipt/1 / taint/1 structure |
+| `mcp` | MCP server over stdio (`receipt_seal`, `receipt_verify`, `receipt_run`, `receipt_tools`, `receipt_authorize`) |
 
 Interface is Chinese by default; `--lang en` switches to English and the
 locale (`LC_ALL`/`LANG`) is honored in between. `--json` everywhere a
@@ -89,6 +107,12 @@ no-cache vs hot-cache rounds, median of per-round ratios:
 (per-round 4.14×–7.47×). Output hashes and the receipt chain head are
 identical across cold/hot/no-cache — that is a hard gate in `bench.sh`,
 not a hope. Method and honest reading: [BENCH.md](BENCH.md).
+
+Taint corpus (self-built, locked in `tests/taint_corpus.rs`): **27/30 =
+90%** of injection attacks blocked (25 deny + 2 ask; baseline 0%),
+0/26 false denials, 15.4% ask friction; decision median ≈0.0003 ms
+(timer floor). The 3 expected misses are counted and explained. The
+corpus tests the mechanism; it does not extrapolate to the field.
 
 ## What a receipt proves — and what it does not
 
@@ -123,5 +147,4 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/receiptvet/main/install.ps1 |
 cargo build --release
 ```
 
-Not published to crates.io; the GitHub release archives are the
-distribution. MIT licensed.
+Also `cargo install receiptvet` (crates.io). MIT licensed.

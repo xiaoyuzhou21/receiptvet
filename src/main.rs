@@ -11,6 +11,7 @@ use receiptvet::json::{parse, Value};
 use receiptvet::receipt::{exit_code_for, seal_receipt, verify_receipt};
 use receiptvet::run::{run_calls, RunConfig};
 use receiptvet::sha256::sha256_file;
+use receiptvet::taint::{authorization_receipt, authorize, parse_args, Policy, Verdict};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -52,39 +53,50 @@ fn extract_global(argv: &[String]) -> Result<Global, String> {
 fn help(lang: Lang) -> String {
     match lang {
         Lang::Zh => format!(
-            "receiptvet {v} — 确定性回执层：状态由账目推导、未覆盖必填、结论可机读\n\n\
+            "receiptvet {v} — 确定性回执层：状态由账目推导、未覆盖必填、结论可机读；污点来源决定工具参数能否执行\n\n\
              用法:\n  \
              receiptvet seal <draft.json|-> [--out FILE]        封印回执草稿（推导状态+claims+摘要）\n  \
              receiptvet verify <receipt.json> [--check-files DIR] [--prev FILE]\n  \
              receiptvet run [--input FILE] [--cache-dir DIR] [--no-cache] [--receipt FILE]\n  \
+             receiptvet authorize <call.json|-> [--policy FILE] [--receipt FILE]  污点来源授权（taint/1）\n  \
              receiptvet demo [--out DIR] [--force]              生成样例并冷/热各跑一遍+校验\n  \
              receiptvet view <receipt.json> [--out FILE.html]   生成单文件 HTML 回执查看页\n  \
              receiptvet tools                                   列出内置确定性工具\n  \
              receiptvet cache stats|prune [--cache-dir DIR] [--max-entries N]\n  \
-             receiptvet schema                                  打印 receipt/1 结构说明\n  \
+             receiptvet schema [taint]                          打印 receipt/1 / taint/1 结构说明\n  \
              receiptvet mcp                                     MCP 服务（stdio）\n\n\
              全局: --lang zh|en（默认中文，跟随 locale）  --json  --version  --help\n\
              退出码: 0 完整 · 1 先读回执（警告/部分/仅分诊）· 2 用法/IO · 3 失败 · 4 校验不通过\n\
              run 从 stdin 或 --input 读 JSONL 工具调用，逐行流式输出事件；\n\
-             内容寻址缓存让重复调用跳过执行但不跳过账本。",
+             内容寻址缓存让重复调用跳过执行但不跳过账本。\n\
+             run --require-labels 或 --policy FILE 开启 taint/1 事前授权：\n\
+             每参数带来源标签（labels 字段），敏感参数须 trusted/user，\n\
+             不可信派生直接拒绝、llm/tool 派生需背书，判定入账并入哈希链。\n\
+             authorize 退出码: 0 放行 · 1 需背书 · 3 拒绝 · 4 输入/策略不合法。",
             v = receiptvet::VERSION
         ),
         Lang::En => format!(
-            "receiptvet {v} — deterministic receipt layer: status derived from accounts, mandatory uncovered, machine-readable claims\n\n\
+            "receiptvet {v} — deterministic receipt layer: status derived from accounts, mandatory uncovered, machine-readable claims; provenance decides whether tool args may execute\n\n\
              USAGE:\n  \
              receiptvet seal <draft.json|-> [--out FILE]        Seal a draft ledger (derive status + claims + digest)\n  \
              receiptvet verify <receipt.json> [--check-files DIR] [--prev FILE]\n  \
              receiptvet run [--input FILE] [--cache-dir DIR] [--no-cache] [--receipt FILE]\n  \
+             receiptvet authorize <call.json|-> [--policy FILE] [--receipt FILE]  污点来源授权（taint/1）\n  \
              receiptvet demo [--out DIR] [--force]              Sample workload, cold+hot run, verify\n  \
              receiptvet view <receipt.json> [--out FILE.html]   Standalone HTML receipt viewer\n  \
              receiptvet tools                                   List built-in deterministic tools\n  \
              receiptvet cache stats|prune [--cache-dir DIR] [--max-entries N]\n  \
-             receiptvet schema                                  Print the receipt/1 structure\n  \
+             receiptvet schema [taint]                          Print the receipt/1 / taint/1 structure\n  \
              receiptvet mcp                                     MCP server (stdio)\n\n\
              Global: --lang zh|en (Chinese default, locale honored)  --json  --version  --help\n\
              Exit codes: 0 complete · 1 read the receipt first · 2 usage/IO · 3 failed · 4 verification failed\n\
              run reads JSONL tool calls from stdin or --input and streams events;\n\
-             the content-addressed cache skips execution, never the ledger.",
+             the content-addressed cache skips execution, never the ledger.\n\
+             run --require-labels or --policy FILE enables taint/1 pre-authorization:\n\
+             each arg carries a provenance label (labels field), sensitive args\n\
+             require trusted/user, untrusted-derived denies, llm/tool asks;\n\
+             decisions enter the ledger and the hash chain.\n\
+             authorize exit codes: 0 allow, 1 ask, 3 deny, 4 invalid input/policy.",
             v = receiptvet::VERSION
         ),
     }
@@ -141,6 +153,7 @@ fn positional(args: &[String]) -> Vec<String> {
                         | "--prev"
                         | "--max-entries"
                         | "--prev-digest"
+                        | "--policy"
                 )
             {
                 i += 1; // skip its value too
@@ -449,6 +462,13 @@ fn cmd_run(g: &Global, args: &[String]) -> i32 {
         )
     };
     let prev = opt_value(args, "--prev-digest").ok().flatten();
+    let policy = match load_policy(args) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return 4;
+        }
+    };
     let stdout = std::io::stdout();
     let mut lock = stdout.lock();
     let outcome = run_calls(
@@ -456,6 +476,7 @@ fn cmd_run(g: &Global, args: &[String]) -> i32 {
         &RunConfig {
             cache_dir,
             prev_receipt_digest: prev,
+            policy,
         },
         &mut |event| {
             let _ = writeln!(lock, "{}", event.to_canonical());
@@ -472,18 +493,198 @@ fn cmd_run(g: &Global, args: &[String]) -> i32 {
         "{}",
         match g.lang {
             Lang::Zh => format!(
-                "完成：{} 次调用，成功 {}，错误 {}，跳过 {}；缓存命中 {} / 未命中 {}；状态 {}（由账目推导）",
-                outcome.total, outcome.ok, outcome.errors, outcome.skipped, outcome.hits,
-                outcome.misses, outcome.status
+                "完成：{} 次调用，成功 {}，错误 {}，跳过 {}，授权拒绝 {}，需背书 {}；缓存命中 {} / 未命中 {}；状态 {}（由账目推导）",
+                outcome.total, outcome.ok, outcome.errors, outcome.skipped, outcome.denied,
+                outcome.ask, outcome.hits, outcome.misses, outcome.status
             ),
             Lang::En => format!(
-                "Done: {} calls, {} ok, {} errors, {} skipped; cache {} hits / {} misses; status {} (derived)",
-                outcome.total, outcome.ok, outcome.errors, outcome.skipped, outcome.hits,
-                outcome.misses, outcome.status
+                "Done: {} calls, {} ok, {} errors, {} skipped, {} denied, {} ask; cache {} hits / {} misses; status {} (derived)",
+                outcome.total, outcome.ok, outcome.errors, outcome.skipped, outcome.denied,
+                outcome.ask, outcome.hits, outcome.misses, outcome.status
             ),
         }
     );
     outcome.exit_code
+}
+
+/// --policy FILE merges over the built-in taint policy;
+/// --require-labels alone enables the built-in policy.
+fn load_policy(args: &[String]) -> Result<Option<Policy>, String> {
+    match opt_value(args, "--policy")? {
+        Some(path) => {
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+            let doc = parse(&text).map_err(|e| format!("{path}: invalid JSON: {e}"))?;
+            Ok(Some(Policy::from_json(&doc)?))
+        }
+        None => Ok(if has_flag(args, "--require-labels") {
+            Some(Policy::builtin())
+        } else {
+            None
+        }),
+    }
+}
+
+fn cmd_authorize(g: &Global, args: &[String]) -> i32 {
+    let pos = positional(args);
+    let Some(input) = pos.first() else {
+        eprintln!(
+            "{}",
+            g.lang.pick(
+                "用法: receiptvet authorize <call.json|-> [--policy FILE] [--receipt FILE] [--prev-digest HEX]",
+                "Usage: receiptvet authorize <call.json|-> [--policy FILE] [--receipt FILE] [--prev-digest HEX]"
+            )
+        );
+        return 2;
+    };
+    let text = match read_input(input) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let doc = match parse(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            print_problems(g.lang, &[format!("invalid JSON: {e}")], g.json);
+            return 4;
+        }
+    };
+    let policy = match load_policy(args) {
+        Ok(Some(p)) => p,
+        Ok(None) => Policy::builtin(),
+        Err(e) => {
+            print_problems(g.lang, &[e], g.json);
+            return 4;
+        }
+    };
+    // Single call {"tool":..,"args":{..}} or batch {"calls":[...]}.
+    let calls: Vec<Value> = match doc.get("calls").and_then(|c| c.as_arr()) {
+        Some(list) => list.clone(),
+        None => vec![doc.clone()],
+    };
+    if calls.is_empty() {
+        print_problems(g.lang, &["no calls to authorize".to_string()], g.json);
+        return 4;
+    }
+    let mut decisions = Vec::new();
+    for call in &calls {
+        if let Value::Obj(map) = call {
+            if let Some(bad) = map
+                .keys()
+                .find(|k| !matches!(k.as_str(), "tool" | "args" | "labels" | "id"))
+            {
+                print_problems(
+                    g.lang,
+                    &[format!("call: unknown field '{bad}' (fail closed)")],
+                    g.json,
+                );
+                return 4;
+            }
+        }
+        let Some(tool) = call.get("tool").and_then(|t| t.as_str()) else {
+            print_problems(g.lang, &["call.tool: missing string".to_string()], g.json);
+            return 4;
+        };
+        let empty = Value::obj(vec![]);
+        let call_args = call.get("args").unwrap_or(&empty);
+        // args may carry $label wrappers, or plain args + labels map.
+        let labeled = if call.get("labels").is_some() {
+            receiptvet::taint::parse_label_map(call.get("labels").unwrap(), call_args)
+        } else {
+            parse_args(call_args)
+        };
+        match labeled {
+            Ok(labeled) => decisions.push(authorize(&policy, tool, &labeled)),
+            Err(e) => {
+                print_problems(g.lang, &[e], g.json);
+                return 4;
+            }
+        }
+    }
+    let worst = if decisions.iter().any(|d| d.verdict == Verdict::Deny) {
+        Verdict::Deny
+    } else if decisions.iter().any(|d| d.verdict == Verdict::Ask) {
+        Verdict::Ask
+    } else {
+        Verdict::Allow
+    };
+    let mut receipt_json: Option<Value> = None;
+    if let Ok(Some(receipt_path)) = opt_value(args, "--receipt") {
+        let prev = opt_value(args, "--prev-digest").ok().flatten();
+        let input_name = if input == "-" {
+            "call.json".to_string()
+        } else {
+            Path::new(input)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("call.json")
+                .to_string()
+        };
+        match authorization_receipt(
+            &decisions,
+            &policy,
+            &input_name,
+            text.as_bytes(),
+            prev.as_deref(),
+        ) {
+            Ok(receipt) => {
+                if let Err(e) = std::fs::write(&receipt_path, receipt.to_pretty()) {
+                    eprintln!("{receipt_path}: {e}");
+                    return 2;
+                }
+                receipt_json = Some(receipt);
+            }
+            Err(problems) => {
+                print_problems(g.lang, &problems, g.json);
+                return 4;
+            }
+        }
+    }
+    if g.json {
+        let mut pairs: Vec<(&str, Value)> = vec![
+            ("ok", Value::Bool(worst == Verdict::Allow)),
+            ("verdict", Value::s(worst.name())),
+            (
+                "decisions",
+                Value::Arr(decisions.iter().map(|d| d.to_record()).collect()),
+            ),
+            ("policy_sha256", Value::s(&policy.digest())),
+        ];
+        if let Some(receipt) = &receipt_json {
+            pairs.push((
+                "receipt_status",
+                receipt.get("status").cloned().unwrap_or(Value::Null),
+            ));
+            pairs.push((
+                "receipt_digest",
+                receipt
+                    .get("integrity")
+                    .and_then(|i| i.get("receipt_digest"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            ));
+        }
+        println!("{}", Value::obj(pairs).to_canonical());
+    } else {
+        for d in &decisions {
+            println!("{}", d.explain(g.lang == Lang::Zh));
+        }
+        if receipt_json.is_some() {
+            println!(
+                "{}",
+                g.lang.pick(
+                    "授权判定已入账 receipt/1（detail.authorization，值只记摘要）。",
+                    "Decisions recorded in receipt/1 (detail.authorization; values as digests only)."
+                )
+            );
+        }
+    }
+    match worst {
+        Verdict::Allow => 0,
+        Verdict::Ask => 1,
+        Verdict::Deny => 3,
+    }
 }
 
 fn cmd_demo(g: &Global, args: &[String]) -> i32 {
@@ -571,6 +772,7 @@ fn cmd_demo(g: &Global, args: &[String]) -> i32 {
         &RunConfig {
             cache_dir: Some(cache_dir.clone()),
             prev_receipt_digest: None,
+            policy: None,
         },
         &mut |_| {},
     );
@@ -579,6 +781,7 @@ fn cmd_demo(g: &Global, args: &[String]) -> i32 {
         &RunConfig {
             cache_dir: Some(cache_dir),
             prev_receipt_digest: None,
+            policy: None,
         },
         &mut |_| {},
     );
@@ -851,7 +1054,26 @@ fn cmd_cache(g: &Global, args: &[String]) -> i32 {
     }
 }
 
-fn cmd_schema() -> i32 {
+fn cmd_schema(args: &[String]) -> i32 {
+    if args.first().map(|s| s.as_str()) == Some("taint") {
+        let schema = parse(
+            r#"{
+          "schema": "taint/1",
+          "trust_order": ["untrusted-web", "llm", "tool", "trusted", "user"],
+          "labelled_arg": {"value": "any JSON", "$label": {"trust": "one of trust_order", "origin": "string?", "origins": ["trust:detail?"], "via": ["propagation steps?"], "endorsed_by": "user|trusted?", "endorse_note": "string?"}},
+          "bare_arg": "unlabelled values are rejected fail-closed when authorization is on",
+          "propagation": "weakest input wins; llm derivation caps at llm and never above its input; extraction inherits the container label",
+          "endorsement": "only user/trusted may raise trust, recorded in via; allowlist exact match raises to trusted",
+          "policy": {"schema": "taint-policy/1", "tools": {"<tool>": {"<arg>": "min trust | {min, optional}"}}},
+          "decision": {"schema": "taint/1", "tool": "string", "verdict": "allow|ask|deny", "args": [{"arg": "string", "verdict": "allow|ask|deny", "code": "stable reason code", "required": "trust|null", "actual": "trust|null", "label": {"trust": "trust", "value_sha256": "hex64 (raw values never enter the ledger)", "origins": ["trust:detail"], "via": ["steps"]}}]},
+          "verdicts": {"allow": "every arg meets its minimum", "ask": "llm/tool-derived below requirement; user endorsement can upgrade", "deny": "untrusted-derived below requirement, unknown tool/arg, unlabelled, or missing required arg (fail closed)"},
+          "receipt_bite": "decisions land in receipt/1 detail.authorization, bind into the run hash chain, and drive findings/uncovered/reconciliation"
+        }"#,
+        )
+        .expect("built-in taint schema parses");
+        print!("{}", schema.to_pretty());
+        return 0;
+    }
     let schema = parse(
         r#"{
           "schema_version": "receipt/1",
@@ -964,11 +1186,12 @@ fn main() {
         Some("seal") => cmd_seal(&g, &g.rest[1..]),
         Some("verify") => cmd_verify(&g, &g.rest[1..]),
         Some("run") => cmd_run(&g, &g.rest[1..]),
+        Some("authorize") => cmd_authorize(&g, &g.rest[1..]),
         Some("demo") => cmd_demo(&g, &g.rest[1..]),
         Some("view") => cmd_view(&g, &g.rest[1..]),
         Some("tools") => cmd_tools(&g),
         Some("cache") => cmd_cache(&g, &g.rest[1..]),
-        Some("schema") => cmd_schema(),
+        Some("schema") => cmd_schema(&g.rest[1..]),
         Some("mcp") => receiptvet::mcp::serve(),
         Some("gen-fixture") => cmd_gen_fixture(&g.rest[1..]),
         Some(other) => {

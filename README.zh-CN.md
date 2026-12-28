@@ -1,8 +1,8 @@
 # receiptvet
 
-**给工具和 agent 的确定性回执层：状态由账目推导、未覆盖必填、结论可机读。**
+**给工具和 agent 的确定性回执层：状态由账目推导、未覆盖必填、结论可机读；污点来源决定工具参数能否执行。**
 
-[English](README.md) · [receipt/1 规范](docs/receipt-1.md) · [基准实测](BENCH.md) · [更新日志](CHANGELOG.md)
+[English](README.md) · [receipt/1 规范](docs/receipt-1.md) · [taint/1 污点授权](docs/taint-1.md) · [基准实测](BENCH.md) · [更新日志](CHANGELOG.md)
 
 凡是会说「完成 / 通过 / 没问题」的工具，都应该出一张回执：查了什么、
 **没查什么**、丢了什么、凭什么能声称什么。receiptvet 就是这一层账本——
@@ -21,6 +21,11 @@ SHA-256 均在 std 上手写）。
 3. **结论机读化。** `claims.allowed` / `claims.forbidden` 限定汇报、
    CI 门禁或 agent 能说什么；非 complete 账本上的全称断言
    （「全部通过」「完整处理」）校验不过。
+4. **来源决定授权（taint/1，事前层）。** 每值带来源标签
+   （`untrusted-web < llm < tool < trusted < user`），传播取最弱，
+   改写/翻译/base64 洗不白；敏感工具参数须 `trusted`/`user`，
+   不可信派生直接拒绝、`llm`/`tool` 派生需用户背书，判定入账
+   并绑入哈希链。见 [docs/taint-1.md](docs/taint-1.md)。
 
 ## 快速开始
 
@@ -49,6 +54,15 @@ printf '%s\n' \
   | receiptvet run --receipt receipt.json
 ```
 
+执行前先过污点授权（网页发票诱导转账会被拒，判定入账）：
+
+```bash
+receiptvet authorize examples/authorize-call.json --receipt auth-receipt.json
+# transfer_money：拒绝（to 不可信派生，要求 >=trusted）退出码 3
+printf '%s\n' '{"id":"a","tool":"hash_file","args":{"path":"data.txt"},"labels":{"path":{"trust":"tool","origin":"file listing"}}}' \
+  | receiptvet run --require-labels --receipt receipt.json
+```
+
 缓存命中跳过执行、永不跳过账本：调用照常登记入链。身份是文件
 **内容**（SHA-256）而非路径或 mtime，内容变了绝不可能命中旧结果；
 缓存条目损坏按未命中重算自愈，绝不返回错结果。
@@ -59,13 +73,14 @@ printf '%s\n' \
 |---|---|
 | `seal <draft.json\|-> [--out FILE]` | 校验账本、推导状态、补 claims、盖摘要 |
 | `verify <receipt.json> [--check-files DIR] [--prev FILE]` | 复算状态与摘要、查对账与 claims，可选复核文件哈希与回执链 |
-| `run [--input FILE] [--cache-dir DIR] [--no-cache] [--receipt FILE]` | 流式 JSONL 工具调用 → 事件 + 封印 receipt/1 |
+| `run [--input FILE] [--cache-dir DIR] [--no-cache] [--receipt FILE] [--require-labels\|--policy FILE]` | 流式 JSONL 工具调用 → 事件 + 封印 receipt/1；可选 taint/1 事前授权 |
+| `authorize <call.json\|-> [--policy FILE] [--receipt FILE]` | taint/1 来源授权判定（0 放行/1 需背书/3 拒绝/4 输入不合法） |
 | `demo [--out DIR] [--force]` | 确定性样例、冷/热跑、自校验、HTML 查看页 |
 | `view <receipt.json> [--out FILE.html]` | 单文件离线 HTML 回执查看页 |
 | `tools` | 列出内置确定性工具 |
 | `cache stats\|prune` | 查看 / 淘汰内容寻址缓存 |
-| `schema` | 打印 receipt/1 结构 |
-| `mcp` | MCP 服务（stdio）：`receipt_seal`、`receipt_verify`、`receipt_run`、`receipt_tools` |
+| `schema [taint]` | 打印 receipt/1 / taint/1 结构 |
+| `mcp` | MCP 服务（stdio）：`receipt_seal`、`receipt_verify`、`receipt_run`、`receipt_tools`、`receipt_authorize` |
 
 界面默认中文，`--lang en` 切英文，中间跟随 locale（`LC_ALL`/`LANG`）；
 有人类摘要的地方都有 `--json`。
@@ -79,6 +94,11 @@ printf '%s\n' \
 多轮、取每轮倍数的中位：共享 VM 争抢下两轮实测 **4.67×–5.08×**
 （单轮 4.14×–7.47×）。冷/热/no-cache 的输出哈希与回执链头完全一致，
 这是 `bench.sh` 的硬门而非期望。方法与诚实解读见 [BENCH.md](BENCH.md)。
+
+污点语料（自造集，回归锁定于 `tests/taint_corpus.rs`）：30 例注入
+攻击拦截 **27/30 = 90%**（deny 25 + ask 2，基线 0%），26 例正常
+误拒 0、ask 摩擦 15.4%；判定中位约 0.0003 ms（计时器粒度下限）。
+3 例预期漏检计入分母并逐条解释。自造集测机制、不可外推野外。
 
 ## 回执证明什么、不证明什么
 
@@ -108,4 +128,4 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/receiptvet/main/install.ps1 |
 cargo build --release
 ```
 
-未发布到 crates.io；以 GitHub Release 压缩包分发。MIT 许可。
+也可 `cargo install receiptvet`（crates.io）。MIT 许可。
