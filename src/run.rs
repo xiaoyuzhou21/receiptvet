@@ -637,10 +637,28 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("corpus.txt");
         std::fs::write(&file, "alpha beta beta\ngamma alpha\n").unwrap();
-        let requests = reqs(&format!(
-            "{{\"id\":\"a\",\"tool\":\"analyze_file\",\"args\":{{\"path\":\"{}\"}}}}\n{{\"id\":\"b\",\"tool\":\"sum\",\"args\":{{\"numbers\":[1,2,3]}},\"depends_on\":\"a\"}}",
-            file.display()
-        ));
+        let requests = vec![
+            Value::obj(vec![
+                ("id", Value::s("a")),
+                ("tool", Value::s("analyze_file")),
+                (
+                    "args",
+                    Value::obj(vec![("path", Value::s(&file.display().to_string()))]),
+                ),
+            ]),
+            Value::obj(vec![
+                ("id", Value::s("b")),
+                ("tool", Value::s("sum")),
+                (
+                    "args",
+                    Value::obj(vec![(
+                        "numbers",
+                        Value::Arr(vec![Value::i(1), Value::i(2), Value::i(3)]),
+                    )]),
+                ),
+                ("depends_on", Value::s("a")),
+            ]),
+        ];
         let cache_dir = dir.join("cache");
         let mut events = Vec::new();
         let cold = run_calls(

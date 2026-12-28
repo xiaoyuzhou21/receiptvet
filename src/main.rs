@@ -920,10 +920,16 @@ fn cmd_gen_fixture(args: &[String]) -> i32 {
             eprintln!("{}: {e}", path.display());
             return 2;
         }
-        workload.push_str(&format!(
-            "{{\"id\":\"a{f}\",\"tool\":\"analyze_file\",\"args\":{{\"path\":\"{}\"}}}}\n",
-            path.display()
-        ));
+        let req = Value::obj(vec![
+            ("id", Value::s(&format!("a{f}"))),
+            ("tool", Value::s("analyze_file")),
+            (
+                "args",
+                Value::obj(vec![("path", Value::s(&path.display().to_string()))]),
+            ),
+        ]);
+        workload.push_str(&req.to_canonical());
+        workload.push('\n');
     }
     let wl = dir.join("workload.jsonl");
     if let Err(e) = std::fs::write(&wl, workload) {
