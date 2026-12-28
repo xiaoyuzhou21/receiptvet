@@ -74,3 +74,32 @@ agent 产物几乎恒有 `semantic_unverified`：形式跑通 ≠ 内容正确�
 汇报必须复述 uncovered 的 high 以上项；对外文本的全称断言必须能在
 `claims.allowed` 找到支撑；uncovered 的 high/blocker 项要么补查，
 要么由人显式接受并引用 `receipt_digest` 记录，不许默认放行。
+
+## 版本化 / Versioning
+
+receipt/1（及同仓 taint/1）是规范大版本：`schema_version`
+恒为 `"receipt/1"`，字段只增不改名，status/uncovered.reason
+等枚举只增不删（消费方须容忍未知值），状态推导规则表与
+规范化 `json-sorted-keys/1` 不改义。破坏性变更升 receipt/2，
+旧回执永远可被新版 `verify` 复查或明确报不兼容，绝不静默
+误读。`receiptvet schema` 打印机器可读结构，与本页同步维护。
+
+receipt/1 (with taint/1 in this repo) is the spec major
+version: `schema_version` is always `"receipt/1"`, fields are
+additive only, enums only grow (consumers must tolerate unknown
+values), and the status-derivation table plus
+`json-sorted-keys/1` canonicalization never change meaning.
+Breaking changes bump to receipt/2; old receipts stay verifiable
+or fail loudly as incompatible. `receiptvet schema` prints the
+machine-readable structure, kept in sync with this page.
+
+## 规范套件 / The vet spec suite
+
+| 规范 Spec | 管什么 Scope | 链接 |
+|---|---|---|
+| pipefit skill-lint/1 | 技能包 lint 规则与分数徽章 | https://github.com/xiaoyuzhou21/pipefit/blob/main/docs/skill-lint-rules.md |
+| unpackvet archive-check/1 | 解压前体检 finding 编号与退出码 | https://github.com/xiaoyuzhou21/unpackvet/blob/main/docs/archive-check-1.md |
+| ctxscrub/1 | 上下文条目 provenance schema 与写入闸门 | https://github.com/xiaoyuzhou21/ctxscrub/blob/main/docs/ctxscrub-1.md |
+| receipt/1 + taint/1（本页） | 确定性回执账本与来源授权 | 本页 · [taint-1.md](taint-1.md) |
+| vetkit manifest/1 | 统一入口工具清单与路由契约 | https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/vetkit-manifest-1.md |
+| 套件总览 Suite index | 全部规范的版本与状态 | https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/specs.md |

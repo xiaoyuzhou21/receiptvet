@@ -10,7 +10,7 @@
 
 **Deterministic receipts for tools and agents: status derived from accounts, mandatory `uncovered`, machine-readable claims — and provenance decides whether tool arguments may execute.**
 
-[中文说明](README.zh-CN.md) · [receipt/1 spec](docs/receipt-1.md) · [taint/1 authorization](docs/taint-1.md) · [Benchmark](BENCH.md) · [Changelog](CHANGELOG.md)
+[中文说明](README.zh-CN.md) · [receipt/1 spec](docs/receipt-1.md) · [taint/1 authorization](docs/taint-1.md) · [Vet spec suite](https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/specs.md) · [Benchmark](BENCH.md) · [Changelog](CHANGELOG.md)
 
 Every tool that says "done / passed / no problems" should emit a receipt:
 what was examined, what was *not* examined, what was dropped, and what may

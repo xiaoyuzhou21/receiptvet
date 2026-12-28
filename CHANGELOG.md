@@ -1,5 +1,11 @@
 # Changelog / 更新日志
 
+
+## [Unreleased]
+
+- receipt/1 规范页补版本化承诺与 vet 规范套件互引；中英 README 顶部加套件入口。仅文档。
+  receipt/1 spec gains versioning promise and vet-suite cross-links; README (zh/en) links the suite. Docs only.
+
 ## 0.2.0 — 2026-12-28
 
 taint/1 provenance authorization layer, in front of the receipt ledger.
