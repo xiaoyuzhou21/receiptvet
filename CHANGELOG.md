@@ -1,10 +1,9 @@
 # Changelog / 更新日志
 
-## 0.1.0 — 2026-12-28
+## 0.2.0 — 2026-12-28
 
-First release. The taint/1 authorization layer was merged into this
-first release before any tag was cut, so 0.1.0 ships both layers.
-首版。污点授权层在打标签前并入首发，0.1.0 同时含回执层与授权层。
+taint/1 provenance authorization layer, in front of the receipt ledger.
+污点授权层并入：执行前按来源授权，判定入账。
 
 - taint/1 provenance authorization (pre-execution layer): source labels
   `untrusted-web < llm < tool < trusted < user`, weakest-wins
@@ -22,6 +21,10 @@ first release before any tag was cut, so 0.1.0 ships both layers.
   decision median ≈0.0003 ms (see BENCH.md, docs/taint-1.md).
   污点授权：来源标签与最弱传播、敏感参数授权、三档判定、判定入账
   并入哈希链；语料拦截 27/30、误拒 0。
+
+## 0.1.0 — 2026-12-28
+
+First release. / 首版。
 
 - receipt/1 ledger: `seal` derives status from accounts (a declared
   `complete` over a partial ledger is refused), mandatory `uncovered[]`

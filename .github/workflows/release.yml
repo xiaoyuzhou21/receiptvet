@@ -148,8 +148,8 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## receiptvet — 确定性回执层 / deterministic receipt layer
 
-          状态由账目推导、未覆盖必填、结论可机读；污点来源决定工具参数能否执行（taint/1 事前授权：敏感参数须 trusted/user，不可信派生拒绝、llm/tool 派生需背书，判定入账）。零依赖 Rust，中文界面默认（`--lang en`），MCP over stdio。首版含回执层与授权层。
-          Status derived from accounts, mandatory `uncovered[]`, machine-readable claims; provenance decides whether tool args may execute (taint/1 pre-authorization). Zero dependencies, Chinese by default (`--lang en`), MCP over stdio. First release ships both layers. Also on crates.io: `cargo install receiptvet`.
+          状态由账目推导、未覆盖必填、结论可机读；污点来源决定工具参数能否执行（taint/1 事前授权：敏感参数须 trusted/user，不可信派生拒绝、llm/tool 派生需背书，判定入账）。零依赖 Rust，中文界面默认（`--lang en`），MCP over stdio。
+          Status derived from accounts, mandatory `uncovered[]`, machine-readable claims; provenance decides whether tool args may execute (taint/1 pre-authorization). Zero dependencies, Chinese by default (`--lang en`), MCP over stdio. Also on crates.io: `cargo install receiptvet`.
 
           ### 安装 / Install
           一句话让你的 AI 安装：从 https://github.com/xiaoyuzhou21/receiptvet 安装 receiptvet（下载对应平台压缩包，核对 SHA256SUMS.txt，放进 PATH）。

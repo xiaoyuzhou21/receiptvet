@@ -1,6 +1,6 @@
 [package]
 name = "receiptvet"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.74"
 description = "Deterministic receipt/1 ledger + taint/1 provenance authorization for tools and agents: status derived from accounts, mandatory uncovered, machine-readable claims, content-addressed cache, source-labelled tool args. Zero dependencies."
