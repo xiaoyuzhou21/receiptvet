@@ -127,7 +127,15 @@ fn mcp_roundtrip() {
 
 #[test]
 fn chinese_default_and_english_switch() {
-    let out = bin().arg("--help").output().unwrap();
+    // Default (no flag, no locale) is Chinese, whatever the CI locale is.
+    let out = bin()
+        .arg("--help")
+        .env_remove("LANG")
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env_remove("RECEIPTVET_LANG")
+        .output()
+        .unwrap();
     assert!(String::from_utf8(out.stdout).unwrap().contains("用法"));
     let out = bin().args(["--lang", "en", "--help"]).output().unwrap();
     assert!(String::from_utf8(out.stdout).unwrap().contains("USAGE"));
