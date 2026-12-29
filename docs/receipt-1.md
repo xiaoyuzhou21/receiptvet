@@ -101,5 +101,5 @@ machine-readable structure, kept in sync with this page.
 | unpackvet archive-check/1 | 解压前体检 finding 编号与退出码 | https://github.com/xiaoyuzhou21/unpackvet/blob/main/docs/archive-check-1.md |
 | ctxscrub/1 | 上下文条目 provenance schema 与写入闸门 | https://github.com/xiaoyuzhou21/ctxscrub/blob/main/docs/ctxscrub-1.md |
 | receipt/1 + taint/1（本页） | 确定性回执账本与来源授权 | 本页 · [taint-1.md](taint-1.md) |
-| vetkit manifest/1 | 统一入口工具清单与路由契约 | https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/vetkit-manifest-1.md |
-| 套件总览 Suite index | 全部规范的版本与状态 | https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/specs.md |
+| guardvet manifest/1 | 统一入口工具清单与路由契约 | https://github.com/xiaoyuzhou21/guardvet/blob/main/docs/guardvet-manifest-1.md |
+| 套件总览 Suite index | 全部规范的版本与状态 | https://github.com/xiaoyuzhou21/guardvet/blob/main/docs/specs.md |

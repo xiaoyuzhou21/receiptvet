@@ -1,13 +1,13 @@
 # receiptvet
 
-> 🧭 **统一入口**：这个小工具现在收在 [vetkit](https://github.com/xiaoyuzhou21/vetkit) 一个入口里
+> 🧭 **统一入口**：这个小工具现在收在 [guardvet 守验](https://github.com/xiaoyuzhou21/guardvet) 一个入口里
 > （一个二进制 + 一个 MCP 服务器 + 一个路由 Skill，全部工具清单与安装方法都在里面）。
 > 本仓保留、照常可用，维护降频为周巡检，修 bug 和真实反馈照样欢迎。
 > 主线在 [pipefit](https://github.com/xiaoyuzhou21/pipefit)，主推 [unpackvet](https://github.com/xiaoyuzhou21/unpackvet)。
 
 **给工具和 agent 的确定性回执层：状态由账目推导、未覆盖必填、结论可机读；污点来源决定工具参数能否执行。**
 
-[English](README.md) · [receipt/1 规范](docs/receipt-1.md) · [taint/1 污点授权](docs/taint-1.md) · [vet 规范套件](https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/specs.md) · [基准实测](BENCH.md) · [更新日志](CHANGELOG.md)
+[English](README.md) · [receipt/1 规范](docs/receipt-1.md) · [taint/1 污点授权](docs/taint-1.md) · [vet 规范套件](https://github.com/xiaoyuzhou21/guardvet/blob/main/docs/specs.md) · [基准实测](BENCH.md) · [更新日志](CHANGELOG.md)
 
 凡是会说「完成 / 通过 / 没问题」的工具，都应该出一张回执：查了什么、
 **没查什么**、丢了什么、凭什么能声称什么。receiptvet 就是这一层账本——
